@@ -198,7 +198,7 @@ class IranDargah extends Base {
 		if ( null === $amount || ! is_string( $order_id ) || ! preg_match( '/^[A-Za-z0-9_-]{1,50}$/D', $order_id ) || ! is_string( $callback ) || strlen( $callback ) > 500 || ! filter_var( $callback, FILTER_VALIDATE_URL ) || strpos( $callback, 'https://' ) !== 0 || ! self::valid_idempotency_key( $key ) ) {
 			return $this->invalid();
 		}
-		$parts = parse_url( $callback );
+		$parts = wp_parse_url( $callback );
 		if ( ! is_array( $parts ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['fragment'] ) ) {
 			return $this->invalid();
 		}

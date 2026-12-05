@@ -11,6 +11,13 @@ use ParsiGate\gateways\IranDargah;
 
 require_once __DIR__ . '/../../inc/gateways/IranDargah.php';
 
+// Standalone PHPUnit bootstrap does not load WordPress.
+if ( ! function_exists( 'wp_parse_url' ) ) {
+	function wp_parse_url( $url, $component = -1 ) {
+		return parse_url( $url, $component );
+	}
+}
+
 /** Regression coverage for the IranDargah driver. */
 final class IranDargahTest extends TestCase {
 	/**
@@ -236,4 +243,17 @@ yield 'pending' => [ 200, $x, false ];
         );
 		$this->assertSame( '[REDACTED]', $result['request']['header']['Authorization'] );
 	}
+
+	/** Reject unsafe callback URLs before any positive fixture can be accepted. */
+	public function test_invalid_callback_urls(): void {
+		$GLOBALS['parsigate_http_response'] = [
+			'response' => [ 'code' => 200 ],
+			'body' => json_encode( [ 'success' => true, 'status_code' => 200, 'data' => [ 'transaction' => [ 'authority' => 'AUTH42', 'gateway_url' => IranDargah::LIVE_BASE . '/startpay/AUTH42' ] ] ] ),
+		];
+		foreach ( [ 'http://shop.invalid/cb', 'https://user:pass@shop.invalid/cb', 'https://shop.invalid/cb#fragment', 'https://', 'https://shop.invalid/' . str_repeat( 'a', 500 ) ] as $url ) {
+			$result = ( new IranDargah() )->pay( [ 'environment' => 'production', 'token' => 'idg_live_pg07_fixture', 'amount' => 100000, 'order_id' => 'ORDER-42', 'callback_url' => $url, 'idempotency_key' => 'pg07-fixture-key' ] );
+			$this->assertSame( false, $result['success'] );
+		}
+	}
+
 }
