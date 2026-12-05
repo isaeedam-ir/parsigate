@@ -26,6 +26,7 @@ final class IranDargahIntegration {
 			return false;
 		}
 		$name = 'pg-idg-' . substr( hash( 'sha256', DB_NAME . ':' . $wpdb->prefix . ':' . $order_id ), 0, 56 );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Connection-scoped advisory lock; no WordPress cache or CRUD equivalent.
 		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $name, 8 ) ) ) {
 			return false;
 		}
@@ -38,6 +39,7 @@ final class IranDargahIntegration {
 	/** Check ownership again before persisting a remote result. */
 	public static function holds_lock( int $order_id ): bool {
 		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Ownership must be checked on the current database connection, never cached.
 		return isset( self::$locks[ $order_id ] ) && '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s) = CONNECTION_ID()', self::$locks[ $order_id ] ) );
 	}
 
@@ -46,6 +48,7 @@ final class IranDargahIntegration {
 		if ( isset( self::$locks[ $order_id ] ) ) {
 			$name = self::$locks[ $order_id ];
 			unset( self::$locks[ $order_id ] );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Release the connection-scoped advisory lock; caching would be incorrect.
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $name ) );
 		}
 	}
@@ -221,7 +224,15 @@ final class IranDargahIntegration {
 			// Persist before the request, while the WooCommerce wrapper holds the order lock.
 			$order->update_meta_data( self::META, $attempt );
 			$order->save();
+			$order->read_meta_data( true );
+			if ( ! self::holds_lock( (int) $order->get_id() ) || $order->get_meta( self::META, true ) !== $attempt ) {
+				return self::error();
+			}
 		} elseif ( self::replayable( $attempt, $identity, $now ) ) {
+			// A partially persisted Create response is not a safe replay.
+			if ( 'created' === $attempt['state'] && $order->get_meta( 'authority', true ) !== $attempt['authority'] ) {
+				return self::error();
+			}
 			// Only replay identical input with the same key; do not extend the expiry.
 			$key = $attempt['idempotency_key'];
 		} else {
@@ -266,6 +277,10 @@ final class IranDargahIntegration {
 		// Write both values in the same WC save invocation (not a DB transaction guarantee).
 		$order->update_meta_data( 'authority', $authority );
 		$order->save();
+		$order->read_meta_data( true );
+		if ( ! self::holds_lock( (int) $order->get_id() ) || $order->get_meta( self::META, true ) !== $attempt || $order->get_meta( 'authority', true ) !== $authority ) {
+			throw new \RuntimeException( 'PG07_ATTEMPT_PERSISTENCE_UNCONFIRMED' );
+		}
 	}
 
 	/**

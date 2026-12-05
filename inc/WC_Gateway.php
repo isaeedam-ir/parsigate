@@ -499,7 +499,12 @@ class WC_Gateway extends \WC_Payment_Gateway
             ];
         }
 
-        $pay = $class->pay(apply_filters('parsigate_gateway_process_payment_params', $params, $order, $this->id));
+        $filtered_params = apply_filters('parsigate_gateway_process_payment_params', $params, $order, $this->id);
+        // Do not dispatch a different request than the persisted IranDargah attempt.
+        if ($this->id === 'irandargah' && ($filtered_params !== $params || !compatibility\IranDargahIntegration::holds_lock((int)$order->get_id()))) {
+            return $this->irandargah_busy();
+        }
+        $pay = $class->pay($filtered_params);
 
         do_action('parsigate_gateway_after_process_payment', $pay, $order, $this->id, $class, wp_is_json_request());
 
@@ -524,7 +529,11 @@ class WC_Gateway extends \WC_Payment_Gateway
             ];
         }
 
-        if (isset($pay['data']['authority']) and !empty($pay['data']['authority']) and apply_filters('parsigate_save_authority', true, $this->id) === true) {
+        // IranDargah has already persisted and read back its bound authority in after_pay().
+        if ($this->id === 'irandargah' && !compatibility\IranDargahIntegration::holds_lock((int)$order->get_id())) {
+            return $this->irandargah_busy();
+        }
+        if ($this->id !== 'irandargah' && isset($pay['data']['authority']) and !empty($pay['data']['authority']) and apply_filters('parsigate_save_authority', true, $this->id) === true) {
 
             $order->update_meta_data('authority', $pay['data']['authority']);
             $order->save();
@@ -697,7 +706,11 @@ class WC_Gateway extends \WC_Payment_Gateway
             return;
         }
 
-        $verify = $class->verify(apply_filters('parsigate_gateway_verify_payment_params', $params, $order, $this->id));
+        $filtered_params = apply_filters('parsigate_gateway_verify_payment_params', $params, $order, $this->id);
+        if ($this->id === 'irandargah' && ($filtered_params !== $params || !compatibility\IranDargahIntegration::holds_lock((int)$order->get_id()))) {
+            wp_die(esc_html__('IranDargah payment requires review before continuing.', 'parsigate'), '', ['response' => 503]);
+        }
+        $verify = $class->verify($filtered_params);
 
         do_action('parsigate_gateway_after_verify_payment', $verify, $order, $this->id, wp_is_json_request(), $request);
 
