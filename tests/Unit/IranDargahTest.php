@@ -256,4 +256,23 @@ yield 'pending' => [ 200, $x, false ];
 		}
 	}
 
+	/** Configured terminal tokens must work without a hard-coded fixture allowlist. */
+	public function test_configured_credentials(): void {
+		foreach ( [ 'production', 'sandbox' ] as $environment ) {
+			$base = IranDargah::base_url( $environment );
+			$token = ( 'production' === $environment ? 'idg_live_' : 'idg_test_' ) . str_repeat( 'a', 32 );
+			$args = [ 'environment' => $environment, 'token' => $token, 'amount' => 100000, 'order_id' => 'ORDER-42', 'callback_url' => 'https://shop.invalid/cb', 'idempotency_key' => 'pg07-fixture-key' ];
+			$GLOBALS['parsigate_http_response'] = [ 'response' => [ 'code' => 200 ], 'body' => json_encode( [ 'success' => true, 'status_code' => 'sandbox' === $environment ? 100 : 200, 'data' => [ 'transaction' => [ 'authority' => 'AUTH42', 'gateway_url' => $base . '/startpay/AUTH42' ] ] ] ) ];
+			$this->assertSame( true, IranDargah::valid_credentials( $args ) );
+			$result = ( new IranDargah() )->pay( $args );
+			$this->assertSame( true, $result['success'] );
+			$this->assertSame( '[REDACTED]', $result['request']['header']['Authorization'] );
+			$args['token'] = ( 'production' === $environment ? 'idg_test_' : 'idg_live_' ) . str_repeat( 'a', 32 );
+			$this->assertSame( false, IranDargah::valid_credentials( $args ) );
+			$this->assertSame( false, ( new IranDargah() )->pay( $args )['success'] );
+		}
+		$this->assertSame( false, IranDargah::valid_credentials( [ 'environment' => 'production', 'token' => 'idg_live_example', 'secret_key' => [] ] ) );
+		$this->assertSame( false, IranDargah::valid_credentials( [ 'environment' => 'production', 'token' => 'idg_live_example', 'signature_version' => '3' ] ) );
+	}
+
 }

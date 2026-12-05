@@ -30,7 +30,7 @@ Built with WordPress and WooCommerce standards in mind, ParsiGate focuses on per
 ## Supported Gateways:
 * Bank gateways: Mellat, Parsian, Pasargad, Sadaad, Melli, Behpardakht, Asan Pardakht, Saman, Saderat, Eghtesad Novin, Iran Kish, Sepehr
 * Installment gateways: SnappPay, Tara, Digipay, Azki, ZarinPlus
-* Intermediary gateways: Zibal, Zarinpal, PayPing, ParsPal, Jibit, Vandar, Aghayepardakht, Shepa, IranDargah (qualification preview)
+* Intermediary gateways: Zibal, Zarinpal, PayPing, ParsPal, Jibit, Vandar, Aghayepardakht, Shepa, IranDargah
 * Offline gateways: Card to Card (customer uploads the payment receipt, the order is put on hold for manual review)
 * Test gateway for simulating purchases without a bank account
 * Unified settings interface integrated with the Parsidate plugin
@@ -72,7 +72,7 @@ The Card to Card and Test gateways do not contact any external service. Card to 
 
 = IranDargah =
 
-Qualification preview for online payments through IranDargah API v2. Not approved for deployment.
+Online payments through IranDargah API v2. Configure separate production and sandbox credentials.
 
 Production: https://ipg.irandargah.com/
 Sandbox: https://sandbox.irandargah.com/
@@ -81,7 +81,7 @@ Website: https://irandargah.com/
 Terms: https://irandargah.com/policy/
 Privacy: https://irandargah.com/privacy/
 
-The proposed integration sends the order ID, amount in rial, callback URL, API credential and payment authority for verification. No affiliate identifier or customer phone is included in this preview.
+The integration sends the order ID, amount in rial, callback URL, API credential and payment authority for verification. No affiliate identifier or customer phone is sent. If a previous payment attempt is expired or its terminal credentials have changed, review the transaction in the IranDargah panel before accepting a new payment. The integration does not automatically replace an unresolved attempt.
 
 = AqayePardakht =
 

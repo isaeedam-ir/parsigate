@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-/** Lab-only proof of request binding, serialized checkout and same-key replay. */
+/** Bind IranDargah requests to a serialized WooCommerce payment attempt. */
 final class IranDargahIntegration {
 	public const META = '_parsigate_irandargah_attempt';
 
@@ -22,7 +22,7 @@ final class IranDargahIntegration {
 	/** Serialize the entire WooCommerce operation on this database connection. */
 	public static function lock( int $order_id ): bool {
 		global $wpdb;
-		if ( ! self::permitted() || $order_id < 1 || isset( self::$locks[ $order_id ] ) ) {
+		if ( $order_id < 1 || isset( self::$locks[ $order_id ] ) ) {
 			return false;
 		}
 		$name = 'pg-idg-' . substr( hash( 'sha256', DB_NAME . ':' . $wpdb->prefix . ':' . $order_id ), 0, 56 );
@@ -51,15 +51,6 @@ final class IranDargahIntegration {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Release the connection-scoped advisory lock; caching would be incorrect.
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $name ) );
 		}
-	}
-
-	/**
-	 * Allow only the explicitly enabled CLI qualification environment.
-	 *
-	 * @return bool
-	 */
-	public static function permitted(): bool {
-		return PHP_SAPI === 'cli' && defined( 'PARSIGATE_PG07_OFFLINE_LAB' ) && true === PARSIGATE_PG07_OFFLINE_LAB;
 	}
 
 	/**
@@ -95,14 +86,10 @@ final class IranDargahIntegration {
 	 * @return string|null
 	 */
 	private static function credential_fingerprint( array $credentials ): ?string {
-		$environment = $credentials['environment'] ?? null;
-		$token       = $credentials['token'] ?? null;
-		$secret      = $credentials['secret_key'] ?? null;
-		$version     = $credentials['signature_version'] ?? null;
-		if ( ! is_string( $environment ) || ! Driver::valid_token( $token, $environment ) || ! in_array( $token, [ 'idg_live_pg07_fixture', 'idg_test_pg07_fixture' ], true ) || ! is_string( $secret ) || strlen( $secret ) > 512 || ! in_array( $version, [ '1', '2' ], true ) ) {
+		if ( ! Driver::valid_credentials( $credentials ) ) {
 			return null;
 		}
-		$encoded = wp_json_encode( [ $environment, $token, $secret, $version ] );
+		$encoded = wp_json_encode( [ $credentials['environment'], $credentials['token'], $credentials['secret_key'], $credentials['signature_version'] ] );
 		$salt    = wp_salt( 'auth' );
 		return is_string( $encoded ) && is_string( $salt ) && '' !== $salt ? hash_hmac( 'sha256', $encoded, $salt ) : null;
 	}
@@ -175,7 +162,7 @@ final class IranDargahIntegration {
 	}
 
 	/**
-	 * Prepare or replay the offline payment attempt.
+	 * Prepare or replay a payment attempt.
 	 *
 	 * @param mixed $amount Amount supplied by ParsiGate.
 	 * @param \WC_Order $order Order instance.
@@ -184,17 +171,13 @@ final class IranDargahIntegration {
 	 * @return array|\WP_Error
 	 */
 	public static function pay_args( $amount, $order, array $option, $callback_url ) {
-		if ( ! self::permitted() || ! self::holds_lock( (int) $order->get_id() ) || 'irandargah' !== $order->get_payment_method() || $order->is_paid() || ! $order->needs_payment() ) {
+		if ( ! self::holds_lock( (int) $order->get_id() ) || 'irandargah' !== $order->get_payment_method() || $order->is_paid() || ! $order->needs_payment() ) {
 			return self::error();
 		}
 		$environment = ( $option['sandbox'] ?? 'no' ) === 'yes' ? 'sandbox' : 'production';
 		$amount      = self::order_amount( $order, $amount, $environment );
 		$credentials = self::credentials( $option, $environment );
-		if ( null === $amount || ! Driver::valid_token( $credentials['token'], $environment ) || ! in_array( $credentials['token'], [ 'idg_live_pg07_fixture', 'idg_test_pg07_fixture' ], true ) || ! is_string( $credentials['secret_key'] ) || strlen( $credentials['secret_key'] ) > 512 || ! in_array( $credentials['signature_version'], [ '1', '2' ], true ) || ! is_string( $callback_url ) || strpos( $callback_url, 'https://' ) !== 0 || ! filter_var( $callback_url, FILTER_VALIDATE_URL ) || strlen( $callback_url ) > 500 ) {
-			return self::error();
-		}
-		$parts = wp_parse_url( $callback_url );
-		if ( ! is_array( $parts ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['fragment'] ) ) {
+		if ( null === $amount || ! Driver::valid_callback( $callback_url ) ) {
 			return self::error();
 		}
 		$provider_id = self::provider_order_id( $order );
@@ -255,18 +238,18 @@ final class IranDargahIntegration {
 	 * @return void
 	 */
 	public static function after_pay( $result, $order, $gateway_id ): void {
-		if ( ! self::permitted() || 'irandargah' !== $gateway_id || true !== ( $result['success'] ?? false ) ) {
+		if ( 'irandargah' !== $gateway_id || true !== ( $result['success'] ?? false ) ) {
 			return;
 		}
 		$attempt   = $order->get_meta( self::META, true );
 		$authority = $result['data']['authority'] ?? null;
 		$url       = $result['data']['redirect'] ?? null;
 		if ( ! self::holds_lock( (int) $order->get_id() ) || ! is_array( $attempt ) || ! in_array( $attempt['state'] ?? null, [ 'prepared', 'created' ], true ) || ! is_string( $attempt['environment'] ?? null ) || ! Driver::valid_redirect( $url, $authority, $attempt['environment'] ) || ( $attempt['provider_order_id'] ?? null ) !== self::provider_order_id( $order ) ) {
-			throw new \RuntimeException( 'PG07_ATTEMPT_STATE_MISMATCH' );
+			throw new \RuntimeException( 'IRANDARGAH_ATTEMPT_STATE_MISMATCH' );
 		}
 		if ( 'created' === $attempt['state'] ) {
 			if ( $authority !== $attempt['authority'] || $url !== $attempt['gateway_url'] || $authority !== $order->get_meta( 'authority', true ) ) {
-				throw new \RuntimeException( 'PG07_REPLAY_MISMATCH' );
+				throw new \RuntimeException( 'IRANDARGAH_REPLAY_MISMATCH' );
 			}
 			return;
 		}
@@ -279,7 +262,7 @@ final class IranDargahIntegration {
 		$order->save();
 		$order->read_meta_data( true );
 		if ( ! self::holds_lock( (int) $order->get_id() ) || $order->get_meta( self::META, true ) !== $attempt || $order->get_meta( 'authority', true ) !== $authority ) {
-			throw new \RuntimeException( 'PG07_ATTEMPT_PERSISTENCE_UNCONFIRMED' );
+			throw new \RuntimeException( 'IRANDARGAH_ATTEMPT_PERSISTENCE_UNCONFIRMED' );
 		}
 	}
 
@@ -293,7 +276,7 @@ final class IranDargahIntegration {
 	 * @return array|\WP_Error
 	 */
 	public static function verify_args( $amount, $order, array $option, array $request ) {
-		if ( ! self::permitted() || ! self::holds_lock( (int) $order->get_id() ) || 'irandargah' !== $order->get_payment_method() || $order->is_paid() || ! $order->needs_payment() ) {
+		if ( ! self::holds_lock( (int) $order->get_id() ) || 'irandargah' !== $order->get_payment_method() || $order->is_paid() || ! $order->needs_payment() ) {
 			return self::error();
 		}
 		$attempt = $order->get_meta( self::META, true );

@@ -12,7 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * IranDargah IPG v2. Qualification candidate, not approved for deployment.
+ * IranDargah IPG v2 payment driver.
  * Contract: https://docs.irandargah.com/ (v2.5.4).
  */
 class IranDargah extends Base {
@@ -65,6 +65,24 @@ class IranDargah extends Base {
 		}
 		$prefix = 'sandbox' === $environment ? 'idg_test_' : 'idg_live_';
 		return strlen( $token ) <= 256 && strpos( $token, $prefix ) === 0 && preg_match( '/^[A-Za-z0-9_-]+$/D', $token ) === 1 && strlen( $token ) > strlen( $prefix );
+	}
+
+	/** Validate the selected terminal configuration before any request. */
+	public static function valid_credentials( array $args ): bool {
+		$environment = $args['environment'] ?? null;
+		$secret = $args['secret_key'] ?? '';
+		$version = $args['signature_version'] ?? '2';
+		return is_string( $environment ) && self::valid_token( $args['token'] ?? null, $environment )
+			&& is_string( $secret ) && strlen( $secret ) <= 512 && in_array( $version, [ '1', '2' ], true );
+	}
+
+	/** Accept only an HTTPS callback URL without credentials or a fragment. */
+	public static function valid_callback( $url ): bool {
+		if ( ! is_string( $url ) || strlen( $url ) > 500 || strpos( $url, 'https://' ) !== 0 || ! filter_var( $url, FILTER_VALIDATE_URL ) ) {
+			return false;
+		}
+		$parts = wp_parse_url( $url );
+		return is_array( $parts ) && ! empty( $parts['host'] ) && ! isset( $parts['user'] ) && ! isset( $parts['pass'] ) && ! isset( $parts['fragment'] );
 	}
 
 	/**
@@ -181,7 +199,7 @@ class IranDargah extends Base {
 	}
 
 	/**
-	 * Create a payment in the offline qualification environment.
+	 * Create a payment.
 	 *
 	 * @param array $args Payment arguments.
 	 * @return array
@@ -195,11 +213,7 @@ class IranDargah extends Base {
 		$order_id = $args['order_id'] ?? null;
 		$callback = $args['callback_url'] ?? null;
 		$key      = $args['idempotency_key'] ?? null;
-		if ( null === $amount || ! is_string( $order_id ) || ! preg_match( '/^[A-Za-z0-9_-]{1,50}$/D', $order_id ) || ! is_string( $callback ) || strlen( $callback ) > 500 || ! filter_var( $callback, FILTER_VALIDATE_URL ) || strpos( $callback, 'https://' ) !== 0 || ! self::valid_idempotency_key( $key ) ) {
-			return $this->invalid();
-		}
-		$parts = wp_parse_url( $callback );
-		if ( ! is_array( $parts ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['fragment'] ) ) {
+		if ( null === $amount || ! is_string( $order_id ) || ! preg_match( '/^[A-Za-z0-9_-]{1,50}$/D', $order_id ) || ! self::valid_callback( $callback ) || ! self::valid_idempotency_key( $key ) ) {
 			return $this->invalid();
 		}
 		// Minimize PII: no mobile, card, customer name, affiliate, or external tracking.
@@ -214,7 +228,7 @@ class IranDargah extends Base {
 	}
 
 	/**
-	 * Verify a payment in the offline qualification environment.
+	 * Verify a payment.
 	 *
 	 * @param array $args Verification arguments.
 	 * @return array
@@ -246,7 +260,7 @@ class IranDargah extends Base {
 	}
 
 	/**
-	 * Send a fixture-only API request and validate its response.
+	 * Send an API request and validate its response.
 	 *
 	 * @param string $endpoint API operation.
 	 * @param array $args Terminal credentials and environment.
@@ -255,19 +269,15 @@ class IranDargah extends Base {
 	 * @return array
 	 */
 	private function request( string $endpoint, array $args, array $body, string $key ): array {
-		// This is a deliberately non-deployable qualification candidate. Only the lab harness defines this constant.
-		if ( PHP_SAPI !== 'cli' || ! defined( 'PARSIGATE_PG07_OFFLINE_LAB' ) || true !== PARSIGATE_PG07_OFFLINE_LAB ) {
-			return $this->error( __( 'IranDargah qualification is not complete.', 'parsigate' ) );
-		}
 		$environment = $args['environment'];
 		$token       = $args['token'] ?? null;
 		$secret      = $args['secret_key'] ?? '';
 		$version     = $args['signature_version'] ?? '2';
-		if ( ! self::valid_token( $token, $environment ) || ! in_array( $token, [ 'idg_live_pg07_fixture', 'idg_test_pg07_fixture' ], true ) || ! is_string( $secret ) || strlen( $secret ) > 512 || ! in_array( $version, [ '1', '2' ], true ) ) {
+		if ( ! self::valid_credentials( $args ) ) {
 			return $this->invalid();
 		}
 		$url = self::base_url( $environment ) . '/v2/' . $endpoint;
-		// Existing PHPUnit bootstrap accepts one argument. Exact same JSON bytes are signed and sent.
+		// The exact same JSON bytes are signed and sent.
 		$raw = wp_json_encode( $body );
 		if ( ! is_string( $raw ) || '' === $raw ) {
 			return $this->invalid();
