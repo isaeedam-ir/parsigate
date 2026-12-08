@@ -1,0 +1,61 @@
+--- a/inc/WC_Gateway.php
++++ b/inc/WC_Gateway.php
+@@ -507,6 +507,10 @@
+         }
+         $pay = $class->pay( $filtered_params );
+ 
++        // The success hook persists the authority; do not let it overwrite a newer attempt.
++        if ( 'irandargah' === $this->id && true === $pay['success'] && ! $this->irandargah_create_state_matches( $order, $state, $params ) ) {
++            return $this->irandargah_busy();
++        }
+         do_action('parsigate_gateway_after_process_payment', $pay, $order, $this->id, $class, wp_is_json_request());
+ 
+         if ($pay['success'] === false) {
+@@ -791,6 +795,25 @@
+         }
+     }
+ 
++    /** Check persisted and effective terminal settings without relying on the option cache. */
++    private function irandargah_credentials_match( array $params ): bool
++    {
++        global $wpdb;
++        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Another request can change this exact option while the current process retains its old alloptions cache.
++        $raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'woocommerce_irandargah_settings' ) );
++        if ( '' !== $wpdb->last_error || ! is_string( $raw ) ) {
++            return false;
++        }
++        $persisted = maybe_unserialize( $raw );
++        $effective = WooCommerce::get_gateway_option( $this->id );
++        if ( ! is_array( $persisted ) || ! is_array( $effective ) ) {
++            return false;
++        }
++        $credentials = compatibility\IranDargahIntegration::credentials( $persisted, $params['environment'] );
++        return $credentials === compatibility\IranDargahIntegration::credentials( $effective, $params['environment'] )
++            && $credentials === array_intersect_key( $params, $credentials );
++    }
++
+     /** Ensure the prepared or created attempt still belongs to the unchanged order. */
+     private function irandargah_create_state_matches( $order, array $state, array $params ): bool
+     {
+@@ -799,11 +822,10 @@
+             return false;
+         }
+         $fresh = $this->irandargah_load_order( $id );
+-        $credentials = compatibility\IranDargahIntegration::credentials( WooCommerce::get_gateway_option( $this->id ), $params['environment'] );
+         return $fresh && $fresh->needs_payment() && ! $fresh->is_paid()
+             && $state === $this->irandargah_order_state( $fresh )
+             && $state === $this->irandargah_order_state( $order )
+-            && $credentials === array_intersect_key( $params, $credentials )
++            && $this->irandargah_credentials_match( $params )
+             && compatibility\IranDargahIntegration::holds_lock( $id );
+     }
+ 
+@@ -821,7 +843,7 @@
+                 return null;
+             }
+             $params = compatibility\IranDargahIntegration::verify_args( $context['params']['amount'], $fresh, WooCommerce::get_gateway_option( $this->id ), $context['request'] );
+-            return $params === $context['params'] && compatibility\IranDargahIntegration::holds_lock( $id ) ? $fresh : null;
++            return $params === $context['params'] && $this->irandargah_credentials_match( $params ) && compatibility\IranDargahIntegration::holds_lock( $id ) ? $fresh : null;
+         } catch ( \Throwable $e ) {
+             return null;
+         }
