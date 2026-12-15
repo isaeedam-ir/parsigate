@@ -17,6 +17,9 @@ class WooCommerce
         // Define Block Gateway
         add_action('woocommerce_blocks_loaded', array($this, 'woocommerce_blocks_loaded'));
         add_action('wp_enqueue_scripts', [$this, 'enqueue_block_scripts']);
+        add_action('wp_enqueue_scripts', [$this, 'ensure_block_registration_order'], 99999);
+        add_action('wp_print_scripts', [$this, 'ensure_block_registration_order'], 0);
+        add_action('wp_print_footer_scripts', [$this, 'ensure_block_registration_order'], 0);
 
         // Ltr Input Class
         add_action('admin_enqueue_scripts', [$this, 'admin_enqueue_scripts']);
@@ -124,6 +127,24 @@ class WooCommerce
             );
 
             wp_localize_script('parsigate-blocks', 'parsigate_gateways', $this->get_js_data());
+        }
+    }
+
+    /**
+     * Register payment methods before the Checkout frontend starts rendering.
+     * Only adjust the dependency when ParsiGate is actually enqueued.
+     */
+    public function ensure_block_registration_order() {
+        $scripts = wp_scripts();
+        $checkout = 'wc-checkout-block-frontend';
+        $gateway = 'parsigate-blocks';
+
+        if ( ! wp_script_is( $gateway, 'enqueued' ) || ! isset( $scripts->registered[ $checkout ], $scripts->registered[ $gateway ] ) || in_array( $checkout, $scripts->done, true ) ) {
+            return;
+        }
+
+        if ( ! in_array( $gateway, $scripts->registered[ $checkout ]->deps, true ) ) {
+            $scripts->registered[ $checkout ]->deps[] = $gateway;
         }
     }
 
