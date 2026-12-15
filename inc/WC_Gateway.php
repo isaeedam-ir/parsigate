@@ -399,12 +399,7 @@ class WC_Gateway extends \WC_Payment_Gateway
      */
     public static function order_received_url_for_visitor($order, string $owner_url = ''): string
     {
-        return self::order_received_url_for_owner( $order, $owner_url, self::visitor_owns_order( $order ) );
-    }
-
-    private static function order_received_url_for_owner( $order, string $owner_url, bool $owns_order ): string
-    {
-        if ( $owns_order ) {
+        if (self::visitor_owns_order($order)) {
             return $owner_url !== '' ? $owner_url : $order->get_checkout_order_received_url();
         }
 
@@ -423,41 +418,9 @@ class WC_Gateway extends \WC_Payment_Gateway
 
     public function process_payment($order_id)
     {
-        $operation = $this->gateway['woocommerce']['payment_operation'] ?? null;
-        if (!is_callable($operation)) {
-            return $this->process_payment_order($order_id);
-        }
-        $result = $operation((int)$order_id, function ($order) use ($order_id) {
-            return $this->process_payment_order($order_id, $order);
-        }, 'pay');
-        return $result instanceof \WP_Error ? $this->payment_error($result) : $result;
-    }
-
-    private function payment_error(\WP_Error $error)
-    {
-        $message = $error->get_error_message();
-        wc_add_notice($message, 'error');
-        return ['result' => 'failure', 'messages' => $message, 'reload' => false];
-    }
-
-    // Optional request handler runs around parameter filtering and the remote request.
-    private function payment_request($class, $method, $params, $order, $request = null)
-    {
-        $tag = $method === 'pay' ? 'parsigate_gateway_process_payment_params' : 'parsigate_gateway_verify_payment_params';
-        $filter = function () use ($tag, $params, $order) {
-            return apply_filters($tag, $params, $order, $this->id);
-        };
-        $handler = $this->gateway['woocommerce']['payment_request'] ?? null;
-        return is_callable($handler)
-            ? $handler($order, $params, $filter, [$class, $method], $request)
-            : $class->$method($filter());
-    }
-
-    private function process_payment_order($order_id, $order = null)
-    {
 
         $option = WooCommerce::get_gateway_option($this->id);
-        $order = $order ?: wc_get_order( $order_id );
+        $order = wc_get_order($order_id);
         $amount = $this->get_amount($order);
 
         $class = new Gateway($this->driver);
@@ -497,10 +460,7 @@ class WC_Gateway extends \WC_Payment_Gateway
             ];
         }
 
-        $pay = $this->payment_request($class, 'pay', $params, $order);
-        if ($pay instanceof \WP_Error) {
-            return $this->payment_error($pay);
-        }
+        $pay = $class->pay(apply_filters('parsigate_gateway_process_payment_params', $params, $order, $this->id));
 
         do_action('parsigate_gateway_after_process_payment', $pay, $order, $this->id, $class, wp_is_json_request());
 
@@ -525,13 +485,7 @@ class WC_Gateway extends \WC_Payment_Gateway
             ];
         }
 
-        $validate = $this->gateway['woocommerce']['save_payment'] ?? null;
-        if (is_callable($validate)) {
-            $error = $validate($order, $pay);
-            if ($error instanceof \WP_Error) {
-                return $this->payment_error($error);
-            }
-        } elseif (isset($pay['data']['authority']) and !empty($pay['data']['authority']) and apply_filters('parsigate_save_authority', true, $this->id) === true) {
+        if (isset($pay['data']['authority']) and !empty($pay['data']['authority']) and apply_filters('parsigate_save_authority', true, $this->id) === true) {
 
             $order->update_meta_data('authority', $pay['data']['authority']);
             $order->save();
@@ -611,9 +565,6 @@ class WC_Gateway extends \WC_Payment_Gateway
 
     public function redirect_to_gateway($order, $request)
     {
-        if (($this->gateway['woocommerce']['allow_post_redirect'] ?? true) === false) {
-            wp_die(esc_html__('Invalid order id.', 'parsigate'), '', ['response' => 403]);
-        }
         $redirect_url = isset($request['get']['url'])
             ? esc_url_raw(urldecode($request['get']['url']))
             : '';
@@ -642,21 +593,6 @@ class WC_Gateway extends \WC_Payment_Gateway
     }
 
     public function verify_payment($order, $request)
-    {
-        $operation = $this->gateway['woocommerce']['payment_operation'] ?? null;
-        if (!is_callable($operation)) {
-            return $this->verify_payment_order($order, $request);
-        }
-        $result = $operation((int)$order->get_id(), function ($fresh) use ($request) {
-            return $this->verify_payment_order($fresh, $request);
-        }, 'verify');
-        if ($result instanceof \WP_Error) {
-            wp_die(esc_html($result->get_error_message()), '', ['response' => 503]);
-        }
-        return $result;
-    }
-
-    private function verify_payment_order($order, $request)
     {
         // The callback must belong to an order that was placed with this gateway.
         if ($order->get_payment_method() !== $this->id) {
@@ -698,18 +634,12 @@ class WC_Gateway extends \WC_Payment_Gateway
             return;
         }
 
-        $verify = $this->payment_request($class, 'verify', $params, $order, $request);
-        if ($verify instanceof \WP_Error) {
-            wp_die(esc_html($verify->get_error_message()), '', ['response' => 503]);
-        }
+        $verify = $class->verify(apply_filters('parsigate_gateway_verify_payment_params', $params, $order, $this->id));
 
         do_action('parsigate_gateway_after_verify_payment', $verify, $order, $this->id, wp_is_json_request(), $request);
 
         if ($verify['success'] === true) {
             $this->set_completed_payment($order, $verify['data']['transaction_id'], $verify);
-            if (is_callable($this->gateway['woocommerce']['payment_complete'] ?? null)) {
-                return;
-            }
         }
 
         $this->set_failed_payment($order, $verify);
@@ -722,20 +652,8 @@ class WC_Gateway extends \WC_Payment_Gateway
             return $pre;
         }
 
-        $owner_only = ($this->gateway['woocommerce']['owner_only_return'] ?? false) === true;
-        $owns_order = $owner_only && self::visitor_owns_order($order);
-
-        // A gateway may validate and complete the payment with its own order context.
-        $complete = $this->gateway['woocommerce']['payment_complete'] ?? null;
-        if (is_callable($complete)) {
-            $result = $complete($order, $transaction_id, $verify);
-            if ($result instanceof \WP_Error) {
-                wp_die(esc_html($result->get_error_message()), '', ['response' => 503]);
-            }
-            $order = $result;
-        } else {
-            $order->payment_complete($transaction_id);
-        }
+        // Set Payment Completed
+        $order->payment_complete($transaction_id);
 
         // Add Order Note
         if (apply_filters('parsigate_gateway_save_order_note', true, $this->id, $order) === true) {
@@ -745,10 +663,8 @@ class WC_Gateway extends \WC_Payment_Gateway
             $order->add_order_note(apply_filters('parsigate_gateway_completed_order_note', $note, $order, $transaction_id, $this->id));
         }
 
-        // Remove cart only for the owner when owner-only return is enabled.
-        if (!$owner_only || ($owns_order && WC()->cart)) {
-            WC()->cart->empty_cart();
-        }
+        // Remove cart.
+        WC()->cart->empty_cart();
 
         // Completed handler.
         if (isset($this->gateway['woocommerce']['completed']) && is_callable($this->gateway['woocommerce']['completed'])) {
@@ -758,11 +674,8 @@ class WC_Gateway extends \WC_Payment_Gateway
         // Action
         do_action('parsigate_gateway_completed_payment', $order, $transaction_id, $this->id, $verify);
 
-        $return_url = $this->get_return_url($order);
-        if ($owner_only) {
-            $return_url = self::order_received_url_for_owner($order, $return_url, $owns_order);
-        }
-        wp_safe_redirect($return_url);
+        // Redirect
+        wp_safe_redirect($this->get_return_url($order));
         exit;
     }
 

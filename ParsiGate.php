@@ -315,7 +315,6 @@ class ParsiGate
             require_once self::$plugin_path . '/inc/WooCommerce.php';
             require_once self::$plugin_path . '/inc/WC_Gateway.php';
             require_once self::$plugin_path . '/inc/WC_Gateway_Block.php';
-            require_once self::$plugin_path . '/inc/compatibility/IranDargahIntegration.php';
         }
 
         // Compatibility

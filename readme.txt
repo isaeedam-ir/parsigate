@@ -81,7 +81,7 @@ Website: https://irandargah.com/
 Terms: https://irandargah.com/policy/
 Privacy: https://irandargah.com/privacy/
 
-The integration sends the order ID, amount in rial, callback URL, API credential and payment authority for verification. No affiliate identifier or customer phone is sent. If a payment attempt expires, its terminal credentials change, or WooCommerce cannot confirm completion, review the order and matching transaction in the IranDargah panel. Do not retry under a different terminal, clear the stored attempt, or request a new payment until the previous transaction has been reconciled. The integration does not automatically replace an unresolved attempt.
+IranDargah sends the order ID, amount in rial, callback URL, API credential and payment authority for verification. No affiliate identifier or customer phone is sent. Create uses a deterministic order-bound idempotency key; the provider's retention window limits replay protection. Verify uses the authority saved by ParsiGate and the current order amount. If a payment is uncertain, expired, or credentials have changed, reconcile the transaction in the IranDargah panel before requesting another payment.
 
 = AqayePardakht =
 
